@@ -1,0 +1,105 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CG-8 Studio — local code graph</title>
+<style>
+  :root { color-scheme: light dark; --border: #8884; --accent: #2563eb; }
+  * { box-sizing: border-box; }
+  body { font-family: system-ui, sans-serif; margin: 0 auto; max-width: 1100px; padding: 24px 16px 48px; line-height: 1.5; }
+  h1 { font-size: 1.6rem; margin-bottom: 4px; }
+  .sub { opacity: .75; margin-top: 0; }
+  .row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 12px 0; }
+  input[type="text"] { flex: 1 1 280px; padding: 9px 12px; border: 1px solid var(--border); border-radius: 8px; background: transparent; color: inherit; font-size: 14px; }
+  button { padding: 8px 14px; border-radius: 8px; border: 1px solid var(--border); background: transparent; color: inherit; cursor: pointer; font-size: 14px; }
+  button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+  pre { overflow: auto; border: 1px solid var(--border); border-radius: 8px; padding: 14px; font-size: 12.5px; max-height: 560px; white-space: pre-wrap; }
+  table { border-collapse: collapse; width: 100%; font-size: 14px; }
+  th, td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--border); }
+  .err { color: #dc2626; }
+  code { font-family: ui-monospace, monospace; }
+</style>
+</head>
+<body>
+<h1>CG-8 Studio</h1>
+<p class="sub">Index a folder on this machine into a code graph — symbols, imports, call edges — then ask where things are handled. Read-only, local only.</p>
+
+<div class="row">
+  <input type="text" id="root" placeholder="Project folder (blank = server start folder)">
+  <button class="primary" id="index">Index project</button>
+</div>
+<div id="summary"></div>
+
+<div class="row">
+  <input type="text" id="question" placeholder="Ask: how is an order total calculated?">
+  <button id="context">Context pack</button>
+</div>
+<div class="row">
+  <input type="text" id="symbol" placeholder="Symbol name, e.g. calculateTotal">
+  <button id="callers">Callers</button>
+  <button id="callees">Callees</button>
+  <button id="impact">Impact</button>
+</div>
+<div id="messages"></div>
+<div id="result"></div>
+
+<script>
+const $ = (id) => document.getElementById(id);
+
+function showError(message) {
+  $('messages').innerHTML = '<p class="err"></p>';
+  $('messages').firstChild.textContent = message;
+}
+async function post(path, payload) {
+  const res = await fetch(path, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ root: $('root').value.trim() || undefined, ...payload }),
+  });
+  const data = await res.json();
+  if (!res.ok) throw new Error(data.error || 'Request failed');
+  return data;
+}
+function showPre(text) {
+  $('result').innerHTML = '<pre></pre>';
+  $('result').firstChild.textContent = text;
+}
+
+$('index').addEventListener('click', async () => {
+  try {
+    showError('');
+    const data = await post('/api/index', {});
+    const hot = data.hotspots.map((h) =>
+      `<tr><td><code>${h.name}</code></td><td>${h.file}:${h.line}</td><td>${h.fanIn}</td><td>${h.callsIn}</td></tr>`).join('');
+    $('summary').innerHTML = `<p>${data.stats.files} files · ${data.stats.lines} lines · ${data.stats.symbols} symbols · ${data.stats.imports} import edges · ${data.stats.calls} call edges · ${data.cycles.length} import cycles</p>
+      <h2>Hotspots</h2>
+      <table><thead><tr><th>Symbol</th><th>Location</th><th>Callers</th><th>Calls</th></tr></thead><tbody>${hot}</tbody></table>`;
+  } catch (err) { showError(err.message); }
+});
+$('context').addEventListener('click', async () => {
+  try {
+    const data = await post('/api/context', { question: $('question').value });
+    showPre(data.markdown);
+  } catch (err) { showError(err.message); }
+});
+async function neighbours(direction) {
+  try {
+    const data = await post('/api/neighbours', { symbol: $('symbol').value.trim(), direction });
+    if (!data.matches.length) { showPre('No symbol matches.'); return; }
+    showPre(data.results.length
+      ? data.results.map((r) => `${r.related.label} (${r.related.kind}) at ${r.evidence}`).join('\n')
+      : '(none found)');
+  } catch (err) { showError(err.message); }
+}
+$('callers').addEventListener('click', () => neighbours('callers'));
+$('callees').addEventListener('click', () => neighbours('callees'));
+$('impact').addEventListener('click', async () => {
+  try {
+    const data = await post('/api/impact', { symbol: $('symbol').value.trim() });
+    showPre(JSON.stringify(data, null, 2));
+  } catch (err) { showError(err.message); }
+});
+</script>
+</body>
+</html>
